@@ -26,9 +26,13 @@ A Windows system tray application that silently monitors which window is in the 
 
 ## Installation
 
-### Option 1: Install script
+### Option 1: Download release zip (recommended)
 
-Double-click `install.bat`. It will:
+Download `foreground-logger-v1.1.0.zip` from the [Releases page](https://github.com/ChenXin-2009/foreground-logger/releases), extract it, and double-click `install.bat`.
+
+### Option 2: Install script (build from source)
+
+Double-click `install.bat` from the repo root. It will:
 
 1. Install Rust if missing (via `rustup-init.exe`)
 2. Build both binaries with `cargo build --release`

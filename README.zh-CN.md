@@ -26,7 +26,11 @@
 
 ## 安装
 
-### 方式一：安装脚本
+### 方式一：下载 release 压缩包（推荐）
+
+从 [Releases 页面](https://github.com/ChenXin-2009/foreground-logger/releases) 下载 `foreground-logger-v1.1.0.zip`，解压后双击 `install.bat`。
+
+### 方式二：安装脚本（从源码编译）
 
 双击 `install.bat`，脚本将自动：
 
