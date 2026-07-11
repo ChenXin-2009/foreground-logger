@@ -21,6 +21,8 @@ const WM_TRAY: u32 = WM_APP;
 struct State {
     conn: Connection,
     nid: NOTIFYICONDATAW,
+    green_icon: HICON,
+    red_icon: HICON,
 }
 
 fn data_dir() -> PathBuf {
@@ -37,27 +39,26 @@ fn get_foreground() -> (String, String) {
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let proc_name = if pid > 0 {
-            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-                return (String::new(), String::new());
-            };
-            let mut buf = [0u16; 260];
-            let mut sz = 260u32;
-            let r = QueryFullProcessImageNameW(h, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut sz);
-            let _ = CloseHandle(h);
-            if r.is_ok() && sz > 0 {
-                let s = String::from_utf16_lossy(&buf[..sz as usize]);
-                PathBuf::from(&s)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or(s)
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
+        if pid == 0 {
+            return (String::new(), String::new());
+        }
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return (String::new(), String::new());
         };
-        (proc_name, String::new())
+        let mut buf = [0u16; 260];
+        let mut sz = 260u32;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut sz);
+        let _ = CloseHandle(h);
+        if r.is_ok() && sz > 0 {
+            let full = String::from_utf16_lossy(&buf[..sz as usize]);
+            let name = std::path::Path::new(&full)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| full.clone());
+            (name, full)
+        } else {
+            (String::new(), String::new())
+        }
     }
 }
 
@@ -143,17 +144,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         match msg {
             WM_TIMER => {
                 let active = is_active();
-                let (pname, wtitle) = get_foreground();
+                let (pname, full_path) = get_foreground();
                 let ts = Utc::now().timestamp();
                 let _ = s.conn.execute(
                     "INSERT INTO activity(timestamp,process_name,window_title,mouse_active) VALUES(?1,?2,?3,?4)",
-                    rusqlite::params![ts, pname, wtitle, active as i32],
+                    rusqlite::params![ts, pname, full_path, active as i32],
                 );
-                let new_icon = make_icon(active);
-                let old_icon = s.nid.hIcon;
-                s.nid.hIcon = new_icon;
+                s.nid.hIcon = if active { s.green_icon } else { s.red_icon };
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &s.nid);
-                let _ = DestroyIcon(old_icon);
                 LRESULT(0)
             }
             WM_TRAY => {
@@ -173,14 +171,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             WM_COMMAND => {
                 if (wp.0 as u32 & 0xFFFF) == 1001 {
                     let _ = Shell_NotifyIconW(NIM_DELETE, &s.nid);
-                    let _ = DestroyIcon(s.nid.hIcon);
+                    let _ = DestroyIcon(s.green_icon);
+                    let _ = DestroyIcon(s.red_icon);
                     PostQuitMessage(0);
                 }
                 LRESULT(0)
             }
             WM_DESTROY => {
                 let _ = Shell_NotifyIconW(NIM_DELETE, &s.nid);
-                let _ = DestroyIcon(s.nid.hIcon);
+                let _ = DestroyIcon(s.green_icon);
+                let _ = DestroyIcon(s.red_icon);
                 PostQuitMessage(0);
                 LRESULT(0)
             }
@@ -226,14 +226,15 @@ fn main() {
         )
         .unwrap();
         let _ = ShowWindow(hw, SW_HIDE);
-        let icon = make_icon(true);
+        let green_icon = make_icon(true);
+        let red_icon = make_icon(false);
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
         nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hw;
         nid.uID = ID_TRAY;
         nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = icon;
+        nid.hIcon = green_icon;
         let tip = "Foreground Logger\0";
         for (i, c) in tip.encode_utf16().enumerate() {
             if i < 128 {
@@ -241,7 +242,7 @@ fn main() {
             }
         }
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
-        let state = Box::into_raw(Box::new(State { conn, nid }));
+        let state = Box::into_raw(Box::new(State { conn, nid, green_icon, red_icon }));
         SetWindowLongPtrW(hw, GWLP_USERDATA, state as isize);
         SetTimer(hw, ID_TIMER, 1000, None);
         loop {
